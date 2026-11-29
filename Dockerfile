@@ -1,5 +1,9 @@
-ARG PYTHON_IMAGE=python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-FROM ${PYTHON_IMAGE} AS builder
+ARG PYTHON_IMAGE=python:3.13-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+FROM ${PYTHON_IMAGE} AS base
+
+RUN apk upgrade --no-cache
+
+FROM base AS builder
 
 WORKDIR /app
 
@@ -12,19 +16,16 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
-FROM ${PYTHON_IMAGE} AS runtime
+FROM base AS runtime
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-RUN apt-get -o APT::Update::Error-Mode=any update \
-    && apt-get upgrade --yes \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -rf /usr/local/lib/python3.13/site-packages/pip \
+RUN rm -rf /usr/local/lib/python3.13/site-packages/pip \
     /usr/local/lib/python3.13/site-packages/pip-*.dist-info \
     /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip* \
-    && groupadd --system --gid 10001 lifeflow \
-    && useradd --system --uid 10001 --gid lifeflow --no-create-home lifeflow
+    && addgroup -S -g 10001 lifeflow \
+    && adduser -S -D -H -u 10001 -G lifeflow lifeflow
 
 COPY --from=builder /app/.venv .venv
 COPY main.py settings.py pyproject.toml alembic.ini ./

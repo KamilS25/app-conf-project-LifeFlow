@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
         env:
           POSTGRES_DB: lifeflow_ci
           POSTGRES_USER: lifeflow_ci
@@ -189,18 +189,18 @@ jobs:
           name: lifeflow-images-${{ github.sha }}
           path: .release-images
 
-      - name: Check the Debian XML library release blocker
+      - name: Verify the patched PostgreSQL XML library
         run: |
           set -euo pipefail
           docker load --input .release-images/postgres.tar
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker run --rm --entrypoint /bin/sh "$registry-postgres:sha-$GITHUB_SHA" -ec '
-            version=$(dpkg-query -W libxml2 | cut -f2)
+            version=$(apk info -v libxml2 | sed -n "s/^libxml2-//p")
             test -n "$version"
-            if dpkg --compare-versions "$version" le "2.12.7+dfsg+really2.9.14-2.1+deb13u3"; then
-              echo "Publication blocked: Debian libxml2 CVE-2026-86140 remains unresolved." >&2
-              exit 1
-            fi
+            case "$(apk version -t "$version" 2.13.9-r5)" in
+              "="|">") ;;
+              *) echo "Publication blocked: libxml2 is older than Alpine 2.13.9-r5." >&2; exit 1 ;;
+            esac
           '
 
       - name: Push scanned archives and capture exact digests
