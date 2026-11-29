@@ -12,12 +12,13 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import ColumnElement, case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import Currency, FinanceTransaction, TransactionKind
-from app.rates import RateSnapshot, RatesUnavailable
+from app.rates import RateFeed, RateSnapshot
 from app.security import (
     CurrentUser,
     DatabaseSession,
@@ -140,15 +141,28 @@ def summarize_finances(
     return finance_totals(db, user.id, period)
 
 
-@router.get("/rates")
-def read_rates(request: Request) -> RateSnapshot:
+@router.get(
+    "/rates",
+    response_model=RateSnapshot,
+    responses={
+        202: {"description": "Refreshing"},
+        503: {"description": "Rates unavailable"},
+    },
+)
+def read_rates(request: Request) -> RateSnapshot | JSONResponse:
     """Read official exchange rates without changing any ledger amount."""
-    try:
-        return request.app.state.rate_feed.read()
-    except RatesUnavailable:
+    feed: RateFeed = request.app.state.rate_feed
+    feed.refresh_in_background()
+    snapshot = feed.snapshot
+    if snapshot is not None:
+        return snapshot
+    if feed.retry_at and not feed.queued.locked():
         raise HTTPException(
             status_code=503, detail="Курсы Банка России сейчас недоступны"
-        ) from None
+        )
+    return JSONResponse(
+        {"pending": True}, status_code=202, headers={"Retry-After": "1"}
+    )
 
 
 @router.get("/transactions")

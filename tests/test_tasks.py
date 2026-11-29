@@ -140,9 +140,9 @@ def test_production_requires_authentication_and_hides_debug_routes(
                 "password": "synthetic account password",
             },
         )
-        assert response.status_code == 201
-        assert "Secure" in response.headers["set-cookie"]
-        assert client.post("/tasks", json={"title": "Private task"}).status_code == 201
+        assert response.status_code == 202
+        assert "set-cookie" not in response.headers
+        assert client.post("/tasks", json={"title": "Private task"}).status_code == 401
 
 
 def test_concurrent_creation_stays_with_signed_in_owner(

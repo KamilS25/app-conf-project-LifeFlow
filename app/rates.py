@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from http.client import HTTPException
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 from typing import Literal
 from urllib.request import HTTPRedirectHandler, build_opener
@@ -80,8 +80,22 @@ class RateFeed:
     def __init__(self, load: Callable[[], RateSnapshot] = fetch_daily_rates) -> None:
         self.load = load
         self.lock = Lock()
+        self.queued = Lock()
         self.snapshot: RateSnapshot | None = None
         self.retry_at = 0.0
+
+    def refresh_in_background(self) -> None:
+        if monotonic() < self.retry_at or not self.queued.acquire(blocking=False):
+            return
+        Thread(target=self._refresh, name="lifeflow-rates", daemon=True).start()
+
+    def _refresh(self) -> None:
+        try:
+            self.read()
+        except RatesUnavailable:
+            pass
+        finally:
+            self.queued.release()
 
     def read(self) -> RateSnapshot:
         with self.lock:

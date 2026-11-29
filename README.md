@@ -66,12 +66,13 @@
    docker compose up --build
    ```
 
-При запуске Docker Compose поднимает два сервиса:
+Docker Compose запускает три сервиса.
 
-- `app` — FastAPI-приложение;
+- `app` — FastAPI-приложение.
 - `db` — PostgreSQL 17.
+- `migrate` — одноразовый запуск `alembic upgrade head`.
 
-После проверки готовности PostgreSQL контейнер приложения выполняет `alembic upgrade head` и запускает Uvicorn. Для фонового запуска с ожиданием готовности обоих сервисов используйте `docker compose up --build --wait`. Данные PostgreSQL сохраняются в именованном томе `postgres_data`.
+Compose ждёт готовности PostgreSQL, применяет миграции и запускает приложение. Для фонового запуска с ожиданием готовности сервисов используйте `docker compose up --build --wait`. Данные PostgreSQL сохраняются в именованном томе `postgres_data`.
 
 Откройте [LifeFlow](http://localhost:8000/app) в браузере. В режиме `dev` кнопка **Посмотреть демо** открывает отдельный демонстрационный аккаунт с синтетическими задачами, целями и операциями. Для своего аккаунта выберите **Создать аккаунт** и задайте пароль длиной от 15 символов.
 
@@ -101,9 +102,9 @@ curl -fsS http://localhost:8000/health
 
 ### Окружения `dev` и `prod`
 
-Укажите `APP_ENV` в `.env`. Режим `dev` включает демо, Swagger UI (`/docs`), ReDoc (`/redoc`) и схему `/openapi.json`. Режим `prod` использует cookie с флагом `Secure`. Для входа в этом режиме открывайте сайт по HTTPS. После смены значения выполните `docker compose up --wait`. `GET /health` и `GET /version` работают в обоих режимах.
+Корневой пример использует `APP_ENV=dev` и включает демо, Swagger UI (`/docs`), ReDoc (`/redoc`) и схему `/openapi.json`. В режиме `prod` вход использует HTTPS, cookie с флагом `Secure` и подтверждение email. `GET /health` и `GET /version` работают в обоих режимах.
 
-Пример использует `APP_ENV=dev`. Для отдельного локального файла `.env.prod` создайте его из `.env.example`, задайте собственный `POSTGRES_PASSWORD` и `APP_ENV=prod`, затем запустите `docker compose --env-file .env.prod up --build --wait`. Для параллельной проверки используйте другое имя проекта (`-p lifeflow-prod`) и свободный `APP_PORT`, чтобы у него был отдельный том и порт.
+Для локальной проверки production-конфигурации используйте отдельный Compose-стенд с Caddy. Проверка регистрации и восстановления пароля требует тестового SMTP. [Локальный стенд в DEPLOY.md](DEPLOY.md#локальный-стенд)
 
 ### Настройка портов
 
@@ -162,6 +163,10 @@ uv run --locked uvicorn main:app --reload
 
 В режиме `dev` документация API доступна на `http://localhost:8000/docs`. Пустой или отсутствующий `DATABASE_URL` останавливает запуск. При заданном адресе и недоступной PostgreSQL `/health` возвращает HTTP 503.
 
+## Развёртывание на сервере
+
+Для продакшена используйте Linux, Docker Compose, домен с публичным DNS и SMTP с TLS. Скрипт проверяет происхождение трёх образов GHCR по дайджестам перед запуском. Caddy обслуживает HTTPS, PostgreSQL хранит данные в отдельном томе. [Инструкция по развёртыванию и восстановлению](DEPLOY.md)
+
 ## Предметная область
 
 - **Задачи.** У задачи есть название, статус `todo`, `in_progress` или `done` и необязательные описание, срок и цель. Доска группирует задачи по статусам. Статус меняется через меню на карточке.
@@ -193,8 +198,11 @@ uv run --locked uvicorn main:app --reload
 
 | Метод и путь | Назначение |
 |---|---|
-| `POST /auth/register`, `POST /auth/login`, `POST /auth/logout` | Регистрация, вход и отзыв сессии |
+| `POST /auth/register`, `POST /auth/verify`, `POST /auth/login`, `POST /auth/logout` | В production регистрация начинается с подтверждения почты |
 | `GET /auth/me` | Текущий аккаунт |
+| `POST /auth/forgot`, `POST /auth/reset`, `POST /auth/password` | Восстановление и смена пароля с отзывом всех сессий |
+| `GET /auth/security`, `POST /auth/mfa/setup`, `POST /auth/mfa/enable`, `POST /auth/mfa/login`, `POST /auth/mfa/disable` | Необязательная защита TOTP и одноразовые резервные коды |
+| `POST /auth/logout-all`, `DELETE /auth/account` | Завершение всех сеансов и удаление аккаунта после повторного подтверждения |
 | `POST /auth/demo` | Создать отдельную сессию с демоданными в `dev` |
 | `POST /goals`, `GET /goals` | Создать или получить цели |
 | `GET`, `PUT`, `DELETE /goals/{id}` | Прочитать, изменить или удалить цель |

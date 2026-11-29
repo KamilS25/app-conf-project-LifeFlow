@@ -2,53 +2,72 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
-from threading import BoundedSemaphore, Lock
-from time import monotonic
+from threading import BoundedSemaphore
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, Response, Security
 from fastapi.security import APIKeyCookie
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.database import get_session
-from app.models import LoginSession, User
+from app.models import AuthAttempt, LoginSession, User
 
 SESSION_COOKIE = "lifeflow_session"
+SECURE_SESSION_COOKIE = "__Host-lifeflow_session"
 SESSION_AGE = timedelta(hours=12)
 # Keep password verification memory bounded even under concurrent requests.
 password_workers = BoundedSemaphore(4)
 session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
-DatabaseSession = Annotated[Session, Depends(get_session)]
-SessionToken = Annotated[str | None, Security(session_cookie)]
+DatabaseSession = Annotated[Session, Depends(get_session, scope="function")]
 
 
-class AuthAttemptLimit:
-    def __init__(self) -> None:
-        self.lock = Lock()
-        self.window = 0
-        self.clients: dict[str, int] = {}
-
-    def check(self, source: str) -> None:
-        with self.lock:
-            window = int(monotonic() // 60)
-            if window != self.window:
-                self.window = window
-                self.clients.clear()
-
-            attempts = self.clients.get(source, 0)
-            if attempts >= 30 or (attempts == 0 and len(self.clients) >= 4096):
-                raise HTTPException(
-                    status_code=429,
-                    detail="Слишком много попыток. Повторите через минуту.",
-                    headers={"Retry-After": "60"},
-                )
-            self.clients[source] = attempts + 1
+def request_token(
+    request: Request, fallback: Annotated[str | None, Security(session_cookie)]
+) -> str | None:
+    if request.app.state.secure_cookies:
+        return request.cookies.get(SECURE_SESSION_COOKIE)
+    return fallback
 
 
-def limit_auth_attempts(request: Request) -> None:
+SessionToken = Annotated[str | None, Depends(request_token)]
+
+
+def limit_auth_attempts(
+    request: Request, db: Session, action: str, account: str | None = None
+) -> None:
     source = request.client.host if request.client is not None else "unknown"
-    request.app.state.auth_attempts.check(source)
+    now = datetime.now(UTC)
+    expires = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    db.execute(delete(AuthAttempt).where(AuthAttempt.expires_at <= now))
+    budgets = [(f"ip/{source}", 30 if action == "login" else 10)]
+    if account is not None:
+        budgets.append((f"account/{account}", 8 if action == "login" else 4))
+
+    allowed = True
+    for key, limit in budgets:
+        bucket = token_hash(f"{action}/{key}/{expires.isoformat()}")
+        result = db.scalar(
+            insert(AuthAttempt)
+            .values(key=bucket, count=1, expires_at=expires)
+            .on_conflict_do_update(
+                index_elements=[AuthAttempt.key],
+                set_={"count": AuthAttempt.count + 1},
+                where=AuthAttempt.count < limit,
+            )
+            .returning(AuthAttempt.count)
+        )
+        if result is None:
+            allowed = False
+            break
+    db.commit()
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Слишком много попыток. Повторите через минуту.",
+            headers={"Retry-After": str(max(1, int((expires - now).total_seconds())))},
+        )
 
 
 def derive_password(password: str, salt: bytes) -> bytes:
@@ -93,6 +112,10 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def browser_session_guard(token: str | None) -> str:
+    return token_hash(f"browser-session/{token}")
+
+
 def start_session(
     db: Session,
     user_id: int,
@@ -111,7 +134,7 @@ def start_session(
     )
     db.commit()
     response.set_cookie(
-        SESSION_COOKIE,
+        SECURE_SESSION_COOKIE if secure else SESSION_COOKIE,
         token,
         max_age=int(SESSION_AGE.total_seconds()),
         httponly=True,
@@ -127,8 +150,31 @@ def revoke_session(db: Session, token: str | None) -> None:
         )
 
 
-def current_user(db: DatabaseSession, token: SessionToken) -> User:
+def revoke_all_sessions(db: Session, user_id: int) -> None:
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+
+
+def clear_session_cookie(request: Request, response: Response) -> None:
+    secure = request.app.state.secure_cookies
+    response.delete_cookie(
+        SECURE_SESSION_COOKIE if secure else SESSION_COOKIE,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+    )
+
+
+def require_session_guard(request: Request, token: str | None) -> None:
+    guard = request.headers.get("X-LifeFlow-Session")
+    if guard is not None and not hmac.compare_digest(
+        guard.encode(), browser_session_guard(token).encode()
+    ):
+        raise HTTPException(status_code=401, detail="Аккаунт в браузере изменился")
+
+
+def current_user(request: Request, db: DatabaseSession, token: SessionToken) -> User:
     if token:
+        require_session_guard(request, token)
         user = db.scalar(
             select(User)
             .join(LoginSession, LoginSession.user_id == User.id)
@@ -137,7 +183,15 @@ def current_user(db: DatabaseSession, token: SessionToken) -> User:
                 LoginSession.expires_at > datetime.now(UTC),
             )
         )
-        if user is not None:
+        if user is not None and (
+            not request.app.state.settings.confirm_email
+            or user.email_verified_at is not None
+            or (
+                request.app.state.settings.app_env == "dev"
+                and user.email.endswith("@lifeflow.invalid")
+            )
+        ):
+            request.state.user_id = user.id
             return user
 
     raise HTTPException(status_code=401, detail="Войдите в аккаунт")

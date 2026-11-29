@@ -1,4 +1,5 @@
 from alembic import context
+from sqlalchemy import text
 
 from app.database import create_database_engine
 from app.models import Base
@@ -14,12 +15,20 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    engine = create_database_engine(load_settings())
+    settings = load_settings()
+    engine = create_database_engine(settings)
     try:
         with engine.connect() as connection:
             context.configure(connection=connection, target_metadata=Base.metadata)
             with context.begin_transaction():
                 context.run_migrations()
+            if settings.pg_user == "lifeflow_migrator":
+                with connection.begin():
+                    connection.execute(
+                        text(
+                            "REVOKE ALL ON TABLE alembic_version FROM lifeflow_runtime"
+                        )
+                    )
     finally:
         engine.dispose()
 

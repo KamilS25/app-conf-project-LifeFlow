@@ -1,0 +1,26 @@
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS tools
+
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out go install github.com/tianon/gosu@29b939aa5bd4dc588af765b8248f6e39150d2565
+
+FROM postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 AS upstream
+
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get upgrade --yes \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=tools /out/gosu /usr/local/bin/gosu
+
+# Copy only the upgraded filesystem so the old gosu and packages are absent
+# from both the running filesystem and the published image layers.
+FROM scratch
+
+COPY --from=upstream / /
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin \
+    GOSU_VERSION=1.20 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg13+1 \
+    PGDATA=/var/lib/postgresql/data
+VOLUME /var/lib/postgresql/data
+EXPOSE 5432
+STOPSIGNAL SIGINT
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["postgres"]

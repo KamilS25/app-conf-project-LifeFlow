@@ -15,6 +15,7 @@ def create_database_engine(settings: Settings) -> Engine:
         "postgresql+psycopg://",
         connect_args=options,
         pool_pre_ping=True,
+        pool_timeout=3,
         hide_parameters=True,
     )
 

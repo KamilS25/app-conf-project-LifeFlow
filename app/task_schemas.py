@@ -20,13 +20,19 @@ class TaskFields(BaseModel):
     due_date: date | None = Field(default=None, examples=["2026-12-01"])
 
 
-class TaskCreate(TaskFields):
+class TaskWriteFields(TaskFields):
+    description: (
+        Annotated[str, StringConstraints(max_length=4000, pattern=r"^[^\x00]*$")] | None
+    ) = None
+
+
+class TaskCreate(TaskWriteFields):
     model_config = ConfigDict(extra="forbid")
 
     status: TaskStatus = TaskStatus.TODO
 
 
-class TaskUpdate(TaskFields):
+class TaskUpdate(TaskWriteFields):
     model_config = ConfigDict(extra="forbid")
 
     status: TaskStatus
