@@ -40,6 +40,7 @@ environment=$(compose config --environment)
 domain=$(printf '%s\n' "$environment" | sed -n 's/^DOMAIN=//p')
 bind=$(printf '%s\n' "$environment" | sed -n 's/^LIFEFLOW_BIND_IP=//p')
 port=$(printf '%s\n' "$environment" | sed -n 's/^LIFEFLOW_HTTPS_PORT=//p')
+confirmation=$(printf '%s\n' "$environment" | sed -n 's/^REQUIRE_EMAIL_CONFIRMATION=//p')
 smtp=$(printf '%s\n' "$environment" | sed -n 's/^SMTP_HOST=//p')
 sender=$(printf '%s\n' "$environment" | sed -n 's/^SMTP_FROM=//p')
 unset environment
@@ -50,10 +51,23 @@ if [ "$local_test" = true ]; then
         exit 2
     fi
 else
-    test -n "$smtp" && test -n "$sender" && test -f privacy/erased-accounts.log || {
-        printf 'Public deployment requires SMTP and a writable account deletion journal.\n' >&2
+    test -f privacy/erased-accounts.log || {
+        printf 'Public deployment requires a writable account deletion journal.\n' >&2
         exit 2
     }
+    case "${confirmation:-true}" in
+        true)
+            test -n "$smtp" && test -n "$sender" || {
+                printf 'Email confirmation requires SMTP_HOST and SMTP_FROM.\n' >&2
+                exit 2
+            }
+            ;;
+        false) ;;
+        *)
+            printf 'REQUIRE_EMAIL_CONFIRMATION must be true or false.\n' >&2
+            exit 2
+            ;;
+    esac
     compose pull --policy missing
 fi
 compose up -d --wait --wait-timeout 120

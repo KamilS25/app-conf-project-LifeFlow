@@ -156,9 +156,7 @@ def register(
     digest = hash_password(data.password.get_secret_value())
     user_id = db.scalar(
         insert(User)
-        .values(
-            email=data.email, password_hash=digest, email_verified_at=datetime.now(UTC)
-        )
+        .values(email=data.email, password_hash=digest)
         .on_conflict_do_nothing(index_elements=[User.email])
         .returning(User.id)
     )
@@ -198,16 +196,27 @@ def login(
             db.commit()
         response.status_code = 202
         return Pending(pending="email")
+    return complete_sign_in(request, response, db, token, user)
+
+
+def complete_sign_in(
+    request: Request,
+    response: Response,
+    db: DatabaseSession,
+    token: SessionToken,
+    user: User,
+) -> Account | Challenge:
     credential = db.get(MfaCredential, user.id)
     if credential is not None and credential.active:
         action = issue_action(db, user.id, "login", mail=False)
-        challenge = signed_token(settings, action.nonce, action.purpose)
+        challenge = signed_token(
+            request.app.state.settings, action.nonce, action.purpose
+        )
         db.commit()
         return Challenge(challenge=challenge)
 
-    account = Account(email=user.email)
     start_session(db, user.id, token, response, secure=request.app.state.secure_cookies)
-    return account
+    return Account(email=user.email)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -235,7 +244,7 @@ def verify_email(
     response: Response,
     db: DatabaseSession,
     token: SessionToken,
-) -> Account:
+) -> Account | Challenge:
     limit_auth_attempts(request, db, "verify")
     user, action = action_account(
         db,
@@ -257,8 +266,7 @@ def verify_email(
     user.email_verified_at = datetime.now(UTC)
     clear_account_actions(db, user.id)
     revoke_all_sessions(db, user.id)
-    start_session(db, user.id, token, response, secure=request.app.state.secure_cookies)
-    return Account(email=user.email)
+    return complete_sign_in(request, response, db, token, user)
 
 
 @router.post("/forgot", status_code=202)

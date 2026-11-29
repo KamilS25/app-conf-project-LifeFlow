@@ -201,6 +201,83 @@ def test_existing_account_preserves_data_through_verification(
     assert client.get("/tasks").json()[0]["title"] == "Legacy task"
 
 
+def test_password_only_registration_keeps_email_unverified(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setenv("REQUIRE_EMAIL_CONFIRMATION", "false")
+    settings = load_settings()
+    credentials = {"email": EMAIL, "password": PASSWORD}
+
+    with TestClient(
+        create_app(settings),
+        base_url="https://testserver",
+        headers={"X-LifeFlow-Request": "1"},
+    ) as client:
+        assert client.get("/app/config").json()["email_confirmation"] is False
+        registered = client.post("/auth/register", json=credentials)
+        assert registered.status_code == 201
+        assert registered.headers["set-cookie"].startswith(f"{SECURE_SESSION_COOKIE}=")
+        assert client.get("/auth/me").json()["email"] == EMAIL
+        assert client.post("/auth/logout").status_code == 204
+        assert (
+            client.post("/auth/login", json={**credentials, "password": NEW_PASSWORD})
+        ).status_code == 401
+        assert client.post("/auth/login", json=credentials).status_code == 200
+        assert client.post("/tasks", json={"title": "My first task"}).status_code == 201
+
+    with psycopg.connect(database) as db:
+        assert db.execute(
+            "SELECT email_verified_at FROM users WHERE email = %s", (EMAIL,)
+        ).fetchone() == (None,)
+
+
+def test_enabling_email_confirmation_keeps_mfa_required(
+    production: tuple[TestClient, Settings], database: str
+) -> None:
+    client, settings = production
+    password_only = settings.model_copy(update={"require_email_confirmation": False})
+    credentials = {"email": EMAIL, "password": PASSWORD}
+    with TestClient(
+        create_app(password_only),
+        base_url="https://testserver",
+        headers={"X-LifeFlow-Request": "1"},
+    ) as direct:
+        assert direct.post("/auth/register", json=credentials).status_code == 201
+        setup = direct.post("/auth/mfa/setup", json={"password": PASSWORD})
+        assert setup.status_code == 200
+        secret = base64.b32decode(setup.json()["secret"])
+        step = int(mfa.time()) // 30
+        enabled = direct.post(
+            "/auth/mfa/enable",
+            json={"password": PASSWORD, "code": mfa.totp(secret, step)},
+        )
+        assert enabled.status_code == 200
+
+    assert client.post("/auth/forgot", json={"email": EMAIL}).status_code == 202
+    with psycopg.connect(database) as db:
+        assert db.execute(
+            "SELECT count(*) FROM account_actions WHERE purpose = 'reset'"
+        ).fetchone() == (0,)
+    assert client.post("/auth/login", json=credentials).status_code == 202
+    token = action_token(settings, database, EMAIL, "verify_existing")
+    confirmation = client.post(
+        "/auth/verify", json={"token": token, "password": PASSWORD}
+    )
+    assert confirmation.status_code == 200
+    assert client.get("/auth/me").status_code == 401
+    assert (
+        client.post(
+            "/auth/mfa/login",
+            json={
+                "token": confirmation.json()["challenge"],
+                "code": enabled.json()["recovery_codes"][0],
+            },
+        ).status_code
+        == 200
+    )
+
+
 def test_mfa_storage_login_and_change(
     production: tuple[TestClient, Settings],
     database: str,

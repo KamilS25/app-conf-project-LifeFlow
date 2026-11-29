@@ -29,6 +29,9 @@ class Settings(BaseSettings):
         default=None, validation_alias="PGSSLMODE"
     )
     public_origin: str | None = Field(default=None, validation_alias="PUBLIC_ORIGIN")
+    require_email_confirmation: bool | None = Field(
+        default=None, validation_alias="REQUIRE_EMAIL_CONFIRMATION"
+    )
     smtp_host: str = Field(default="", validation_alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, validation_alias="SMTP_PORT")
     smtp_from: str = Field(default="", validation_alias="SMTP_FROM")
@@ -85,6 +88,8 @@ class Settings(BaseSettings):
 
     @property
     def confirm_email(self) -> bool:
+        if self.require_email_confirmation is not None:
+            return self.require_email_confirmation
         return self.app_env == "prod" or bool(self.smtp_host)
 
     @field_validator("database_url")
