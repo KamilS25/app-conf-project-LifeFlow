@@ -195,7 +195,7 @@ jobs:
           docker load --input .release-images/postgres.tar
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker run --rm --entrypoint /bin/sh "$registry-postgres:sha-$GITHUB_SHA" -ec '
-            version=$(apk info -v libxml2 | sed -n "s/^libxml2-//p")
+            version=$(apk info -v | sed -n "s/^libxml2-\([0-9][^ ]*\)$/\1/p")
             test -n "$version"
             case "$(apk version -t "$version" 2.13.9-r5)" in
               "="|">") ;;
