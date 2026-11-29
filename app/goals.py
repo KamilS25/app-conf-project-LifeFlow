@@ -13,7 +13,7 @@ from app.security import (
     current_user,
     require_request_header,
 )
-from app.task_schemas import TaskFields
+from app.task_schemas import TaskFields, TaskWriteFields
 
 router = APIRouter(
     prefix="/goals",
@@ -24,10 +24,10 @@ GoalID = Annotated[int, Path(ge=1, le=2_147_483_647)]
 LinkedTaskID = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
-class GoalInput(TaskFields):
+class GoalInput(TaskWriteFields):
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: Annotated[list[LinkedTaskID], Field(min_length=1)]
+    task_ids: Annotated[list[LinkedTaskID], Field(min_length=1, max_length=100)]
 
     @field_validator("task_ids")
     @classmethod

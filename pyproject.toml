@@ -4,10 +4,12 @@ version = "0.2.0"
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.16,<2",
+    "cryptography>=46",
     "fastapi>=0.143.3",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.10,<3",
     "sqlalchemy>=2.0,<2.1",
+    "structlog>=25.4,<26",
     "uvicorn[standard]>=0.54.0",
 ]
 

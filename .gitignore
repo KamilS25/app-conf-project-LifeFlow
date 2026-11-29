@@ -27,7 +27,13 @@ wheels/
 # Environment variables
 .env
 .env.*
+secrets/
 !.env.example
+deploy/.release.env*
+deploy/.previous-release.env
+deploy/privacy/
+.release-images/
+.release-trivy-cache/
 
 # IDE
 .vscode/

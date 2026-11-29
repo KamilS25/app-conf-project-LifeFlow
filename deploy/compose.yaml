@@ -1,0 +1,156 @@
+name: lifeflow-production
+
+x-postgres-image: &postgres-image ${POSTGRES_IMAGE:?Specify the published PostgreSQL digest}
+x-app-image: &app-image ${APP_IMAGE:?Specify the published LifeFlow digest}
+x-logs: &logs
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  db:
+    image: *postgres-image
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-lifeflow}
+      POSTGRES_USER: ${PGADMIN:-lifeflow}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+    secrets: [db_admin]
+    networks: [database]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *logs
+
+  db-bootstrap:
+    image: *postgres-image
+    entrypoint: ["/bin/sh", "/bootstrap/db-bootstrap.sh"]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${PGDATABASE:-lifeflow}
+      PGUSER: ${PGADMIN:-lifeflow}
+    secrets: [db_admin, db_migrator, db_runtime, db_backup]
+    networks: [database]
+    volumes:
+      - ./db-bootstrap.sh:/bootstrap/db-bootstrap.sh:ro
+      - ./db-roles.sql:/bootstrap/db-roles.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logs
+
+  migrate:
+    image: *app-image
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: prod
+      DATABASE_URL: postgresql://db:5432
+      PGDATABASE: ${PGDATABASE:-lifeflow}
+      PGUSER: lifeflow_migrator
+      PGPASSWORD_FILE: /run/secrets/db_migrator
+    secrets: [db_migrator]
+    networks: [database]
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+    logging: *logs
+
+  app:
+    image: *app-image
+    restart: unless-stopped
+    environment:
+      APP_ENV: prod
+      DATABASE_URL: postgresql://db:5432
+      PGDATABASE: ${PGDATABASE:-lifeflow}
+      PGUSER: lifeflow_runtime
+      PGPASSWORD_FILE: /run/secrets/db_runtime
+      FORWARDED_ALLOW_IPS: 172.29.181.2
+      PUBLIC_ORIGIN: https://${DOMAIN:?Set DOMAIN in deploy/.env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REQUIRE_EMAIL_CONFIRMATION: ${REQUIRE_EMAIL_CONFIRMATION:-true}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      ACCOUNT_KEY_FILE: /run/secrets/account_key
+      PRIVACY_JOURNAL_FILE: /privacy/erased-accounts.log
+    secrets: [db_runtime, smtp_password, account_key]
+    networks: [edge, database]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,size=16m"]
+    volumes:
+      - ./privacy:/privacy
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logs
+
+  proxy:
+    image: ${CADDY_IMAGE:?Specify the published Caddy digest}
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-0}
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${LIFEFLOW_BIND_IP:-0.0.0.0}:${LIFEFLOW_HTTP_PORT:-80}:80"
+      - "${LIFEFLOW_BIND_IP:-0.0.0.0}:${LIFEFLOW_HTTPS_PORT:-443}:443"
+    networks:
+      edge:
+        ipv4_address: 172.29.181.2
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logs
+
+  database-client:
+    image: *postgres-image
+    profiles: [maintenance]
+    entrypoint: ["/bin/sh"]
+    networks: [database]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${PGDATABASE:-lifeflow}
+      PGUSER: lifeflow_backup
+    secrets: [db_backup]
+
+networks:
+  database:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.181.0/28
+          ip_range: 172.29.181.8/29
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
+
+secrets:
+  db_admin:
+    file: ./secrets/db-admin
+  db_migrator:
+    file: ./secrets/db-migrator
+  db_runtime:
+    file: ./secrets/db-runtime
+  db_backup:
+    file: ./secrets/db-backup
+  smtp_password:
+    file: ./secrets/smtp-password
+  account_key:
+    file: ./secrets/account-key

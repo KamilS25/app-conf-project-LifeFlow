@@ -8,6 +8,14 @@ ENV
 .gitignore
 .env
 .env.*
+**/.env
+**/.env.*
+**/secrets/
+**/.release.env*
+**/.previous-release.env
+deploy/privacy/
+.release-images/
+.release-trivy-cache/
 .idea
 .vscode
 .pytest_cache

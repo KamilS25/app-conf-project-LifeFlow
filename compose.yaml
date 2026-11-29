@@ -1,3 +1,13 @@
+x-app: &app
+  build: .
+  environment:
+    APP_ENV: ${APP_ENV:-dev}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    DATABASE_URL: postgresql://db:5432
+    PGDATABASE: ${POSTGRES_DB:-lifeflow}
+    PGUSER: ${POSTGRES_USER:-lifeflow}
+    PGPASSWORD: ${POSTGRES_PASSWORD:?}
+
 services:
   db:
     image: postgres:17
@@ -15,19 +25,24 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  app:
-    build: .
-    ports:
-      - "127.0.0.1:${APP_PORT:-8000}:8000"
-    environment:
-      APP_ENV: ${APP_ENV:-dev}
-      DATABASE_URL: postgresql://db:5432
-      PGDATABASE: ${POSTGRES_DB:-lifeflow}
-      PGUSER: ${POSTGRES_USER:-lifeflow}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
     depends_on:
       db:
         condition: service_healthy
+
+  app:
+    <<: *app
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:

@@ -1,0 +1,28 @@
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+
+# Dependency versions follow Caddy upstream PR #8368.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go mod download github.com/caddyserver/caddy/v2@v2.11.9 \
+    && cp -R /go/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/. . \
+    && chmod -R u+w . \
+    && go get golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.3 \
+        github.com/smallstep/certificates/acme@v0.30.3-0.20261105213751-6d5a251fbe01 \
+        go.step.sm/crypto@v0.92.0 github.com/go-jose/go-jose/v4@v4.1.9 \
+    && go build -trimpath -o /out/caddy ./cmd/caddy \
+    && mkdir -p /out/data /out/config
+
+FROM scratch
+
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /out/caddy /usr/bin/caddy
+COPY --from=builder --chown=10001:10001 /out/data /data
+COPY --from=builder --chown=10001:10001 /out/config /config
+
+ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config
+USER 10001:10001
+EXPOSE 80 443
+ENTRYPOINT ["/usr/bin/caddy"]
+CMD ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

@@ -30,12 +30,12 @@ router = APIRouter(
 @router.post(
     "/demo",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(limit_auth_attempts)],
 )
 def start_demo(
     request: Request, response: Response, db: DatabaseSession, token: SessionToken
 ) -> Account:
     """Give this browser a separate workspace with synthetic example records."""
+    limit_auth_attempts(request, db, "demo")
     today = date.today()
     user = User(email=f"demo+{uuid4().hex}@lifeflow.invalid")
     db.add(user)

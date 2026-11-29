@@ -1,9 +1,13 @@
-ARG PYTHON_VERSION=3.13
-FROM python:${PYTHON_VERSION}-slim AS builder
+ARG PYTHON_IMAGE=python:3.13-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+FROM ${PYTHON_IMAGE} AS base
+
+RUN apk upgrade --no-cache
+
+FROM base AS builder
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /bin/uv
 
 ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 
@@ -12,13 +16,16 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
-FROM python:${PYTHON_VERSION}-slim AS runtime
+FROM base AS runtime
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-RUN groupadd --system lifeflow \
-    && useradd --system --gid lifeflow --no-create-home lifeflow
+RUN rm -rf /usr/local/lib/python3.13/site-packages/pip \
+    /usr/local/lib/python3.13/site-packages/pip-*.dist-info \
+    /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip* \
+    && addgroup -S -g 10001 lifeflow \
+    && adduser -S -D -H -u 10001 -G lifeflow lifeflow
 
 COPY --from=builder /app/.venv .venv
 COPY main.py settings.py pyproject.toml alembic.ini ./
@@ -30,4 +37,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=5 \
     CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=4).close()"]
 
-CMD ["sh", "-ec", "alembic upgrade head && exec python -m uvicorn main:app --host 0.0.0.0 --port 8000"]
+CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]

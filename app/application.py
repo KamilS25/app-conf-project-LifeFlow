@@ -1,29 +1,28 @@
-import logging
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.account_actions import mail_delivery
 from app.auth import router as auth_router
+from app.availability import DatabaseHealth, LimitedBody
 from app.dashboard import router as dashboard_router
 from app.database import create_database_engine
 from app.demo import router as demo_router
 from app.finance import router as finance_router
 from app.goals import router as goals_router
 from app.rates import RateFeed
-from app.security import AuthAttemptLimit
+from app.request_logging import install_request_logging
 from app.task_schemas import TaskValidationIssue, TaskValidationResponse
 from app.tasks import router as tasks_router
 from settings import Settings
 
 TEAM_NAME = "LifeFlow"
-logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -36,7 +35,8 @@ def create_app(settings: Settings) -> FastAPI:
         engine = create_database_engine(settings)
         application.state.database_engine = engine
         try:
-            yield
+            with mail_delivery(engine, settings):
+                yield
         finally:
             engine.dispose()
 
@@ -50,11 +50,15 @@ def create_app(settings: Settings) -> FastAPI:
             400: {"model": TaskValidationResponse, "description": "Invalid request"}
         },
     )
+    app.add_middleware(LimitedBody)
+    install_request_logging(
+        app, settings.log_level, error_detail="Не удалось обработать запрос"
+    )
     app.state.secure_cookies = settings.app_env == "prod"
+    app.state.settings = settings
     app.state.rate_feed = RateFeed()
-    app.state.auth_attempts = AuthAttemptLimit()
+    health = DatabaseHealth(settings)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
-    app.add_exception_handler(Exception, handle_unexpected_error)
     app.include_router(auth_router)
     app.include_router(tasks_router)
     app.include_router(goals_router)
@@ -77,7 +81,10 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/app/config", include_in_schema=False)
     def workspace_config() -> dict[str, bool]:
-        return {"demo_available": settings.app_env == "dev"}
+        return {
+            "demo_available": settings.app_env == "dev",
+            "email_confirmation": settings.confirm_email,
+        }
 
     @app.middleware("http")
     async def response_headers(
@@ -103,14 +110,8 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/health", responses={503: {"description": "PostgreSQL check failed"}})
     def health_check():
         """Check application and PostgreSQL availability."""
-        try:
-            with psycopg.connect(
-                settings.database_conninfo(),
-                connect_timeout=settings.db_connect_timeout,
-            ) as connection:
-                connection.execute("SELECT 1")
-        except psycopg.Error:
-            raise HTTPException(status_code=503, detail="Service unavailable") from None
+        if not health.ready():
+            raise HTTPException(status_code=503, detail="Service unavailable")
 
         return {"status": "healthy", "database": "ok"}
 
@@ -133,12 +134,3 @@ async def handle_validation_error(_request: Request, exc: Exception) -> JSONResp
         ]
     )
     return JSONResponse(status_code=400, content=errors.model_dump(mode="json"))
-
-
-async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
-    logger.error("Unhandled request error: %s", type(exc).__name__)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Не удалось обработать запрос"},
-        headers={"Cache-Control": "no-store"},
-    )

@@ -1,4 +1,4 @@
-import { allRows, amount, announce, api, button, closeEditor, dateLabel, editDialog, el, field, pageHeading, today } from "./ui.js";
+import { allRows, amount, announce, api, browserSession, button, closeEditor, dateLabel, editDialog, el, field, pageHeading, today } from "./ui.js";
 
 const statuses = [["todo", "К выполнению"], ["in_progress", "В работе"], ["done", "Готово"]];
 const currencies = [["RUB", "Рубли · RUB"], ["USD", "Доллары · USD"], ["EUR", "Евро · EUR"], ["CNY", "Юани · CNY"]];
@@ -48,7 +48,7 @@ export async function overview() {
 
 function entryFields(item) {
   return [field("Название", "title", { required: true, maxlength: 200, value: item?.title }),
-    field("Описание", "description", { multiline: true, value: item?.description }),
+    field("Описание", "description", { multiline: true, maxlength: 4000, value: item?.description }),
     field("Срок", "due_date", { type: "date", value: item?.due_date })];
 }
 
@@ -90,9 +90,9 @@ function taskCard(task, refresh) {
     el("div", { class: "task-meta" }, el("span", { class: "meta" }, dateLabel(task.due_date)), statusControl));
 }
 
-export async function tasks(refresh, autoCreate) {
+export async function tasks(refresh, autoCreate, current) {
   const rows = await allRows("/tasks");
-  if (autoCreate && location.hash === "#tasks/new") {
+  if (autoCreate && current() && location.hash === "#tasks/new") {
     history.replaceState(null, "", "#tasks");
     editTask(null, refresh);
   }
@@ -108,7 +108,9 @@ export async function tasks(refresh, autoCreate) {
 }
 
 async function editGoal(goal, refresh) {
+  const session = browserSession();
   const rows = await allRows("/tasks");
+  if (session !== browserSession()) return;
   const linked = new Set(goal?.tasks.map(task => task.id) || []);
   const options = rows.filter(task => task.goal_id === null || task.goal_id === goal?.id);
   const choices = el("fieldset", { class: "task-picker" }, el("legend", {}, "Связанные задачи"));
@@ -185,7 +187,13 @@ function editTransaction(record, refresh) {
 
 async function showRates(panel) {
   try {
-    const data = await api("/finance/rates");
+    let data = await api("/finance/rates");
+    for (let retry = 0; data.pending && retry < 7; retry += 1) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (!panel.isConnected) return;
+      data = await api("/finance/rates");
+    }
+    if (data.pending) throw new Error("Курсы ещё загружаются. Откройте раздел позже.");
     const quotes = Object.entries(data.rub_per_unit).map(([code, rate]) => {
       return el("div", {}, el("dt", {}, code), el("dd", { class: "number" }, amount(rate, 4)));
     });

@@ -2,9 +2,17 @@ const dialog = document.querySelector("#editor");
 const notice = document.querySelector("#notice");
 let noticeTimer;
 let nextFieldId = 0;
+let sessionGuard = null;
+let sessionRequest = 0;
+
+export function browserSession() {
+  return sessionGuard;
+}
 
 export async function api(path, method = "GET", data) {
+  const accountRequest = path === "/auth/me" ? ++sessionRequest : 0;
   const headers = { Accept: "application/json", "X-LifeFlow-Request": "1" };
+  if (sessionGuard && path !== "/auth/me") headers["X-LifeFlow-Session"] = sessionGuard;
   if (data !== undefined) headers["Content-Type"] = "application/json";
   let response;
   try {
@@ -13,7 +21,10 @@ export async function api(path, method = "GET", data) {
     throw new Error("Нет связи с LifeFlow. Проверьте подключение и повторите попытку.");
   }
   if (response.status === 204) return null;
-  const result = await response.json();
+  const result = await response.json().catch(() => ({
+    detail: response.status === 413 ? "Запрос слишком большой" : "Сервис временно недоступен",
+  }));
+  if (accountRequest && accountRequest === sessionRequest) sessionGuard = response.headers.get("X-LifeFlow-Session");
   if (response.ok) return result;
 
   if (response.status === 401 && !path.startsWith("/auth/")) {
@@ -101,6 +112,7 @@ export function announce(text) {
 
 export function closeEditor() {
   if (dialog.open) dialog.close();
+  dialog.replaceChildren();
 }
 
 export function editDialog({ title, fields, save, remove, confirmText, saved }) {
