@@ -25,6 +25,8 @@
 
 В LifeFlow можно зарегистрироваться, вести личные задачи и цели, записывать доходы и расходы и смотреть сводку по своему аккаунту. Веб-интерфейс использует тот же API FastAPI и PostgreSQL.
 
+[Открыть LifeFlow](https://lifeflow-kamils25.fvds.ru/app) · [Проверить состояние сервера](https://lifeflow-kamils25.fvds.ru/health)
+
 ## Установка и запуск
 
 ### Требования
@@ -99,6 +101,8 @@ curl -fsS http://localhost:8000/health
 ```
 
 Оба запроса возвращают HTTP 200. Тела ответов приведены в разделе [API](#api). При остановке PostgreSQL `/health` возвращает HTTP 503, а `/` продолжает отвечать HTTP 200.
+
+После первого запуска `docker compose exec -T app alembic current` показывает `0005 (head)`. Одноразовый сервис `migrate` завершён с кодом `0` в выводе `docker compose ps -a`.
 
 ### Окружения `dev` и `prod`
 
@@ -182,6 +186,7 @@ uv run --locked uvicorn main:app --reload
 | `GET /health` | `200` и `{"status": "healthy", "database": "ok"}` или `503` и `{"detail": "Service unavailable"}` | Проверка подключения к PostgreSQL запросом `SELECT 1` |
 | `GET /docs` | Swagger UI в `dev`, HTTP 404 в `prod` | [Документация API](http://localhost:8000/docs) и [схема OpenAPI](http://localhost:8000/openapi.json) после запуска в `dev` |
 | `GET /version` | `{"version": "0.2.0", "team": "LifeFlow"}` | Информация о версии приложения и команде |
+| `GET /app`, `GET /app/config` | HTML рабочего пространства и JSON с флагами `demo_available` и `email_confirmation` соответственно | Интерфейс и его настройки при загрузке |
 
 ### Задачи
 
@@ -198,7 +203,7 @@ uv run --locked uvicorn main:app --reload
 
 | Метод и путь | Назначение |
 |---|---|
-| `POST /auth/register`, `POST /auth/verify`, `POST /auth/login`, `POST /auth/logout` | В production регистрация начинается с подтверждения почты |
+| `POST /auth/register`, `POST /auth/verify`, `POST /auth/login`, `POST /auth/logout` | Регистрация, подтверждение почты при включённом режиме, вход и выход |
 | `GET /auth/me` | Текущий аккаунт |
 | `POST /auth/forgot`, `POST /auth/reset`, `POST /auth/password` | Восстановление и смена пароля с отзывом всех сессий |
 | `GET /auth/security`, `POST /auth/mfa/setup`, `POST /auth/mfa/enable`, `POST /auth/mfa/login`, `POST /auth/mfa/disable` | Необязательная защита TOTP и одноразовые резервные коды |
@@ -212,7 +217,7 @@ uv run --locked uvicorn main:app --reload
 | `GET /finance/rates` | Официальные курсы USD, EUR и CNY к рублю и дата действия |
 | `GET /dashboard` | Сводка своего аккаунта |
 
-Сервер выдаёт cookie при регистрации, входе или запуске демо. Для `POST`, `PUT`, `PATCH` и `DELETE` передавайте `X-LifeFlow-Request: 1`. Без входа защищённый API возвращает `401`. Ошибки валидации возвращают `400`, а чужой или отсутствующий объект — `404`.
+Сервер выдаёт cookie после успешной регистрации, входа или запуска демо. В production LifeFlow подтверждение почты отключено, поэтому для регистрации сразу нужен пароль. Если оператор включает подтверждение, регистрация отвечает `202`, а сессия создаётся после проверки токена письма. Для `POST`, `PUT`, `PATCH` и `DELETE` передавайте `X-LifeFlow-Request: 1`. Заголовок `X-LifeFlow-Session` из ответа `GET /auth/me` позволяет при выходе проверить, что сессия браузера за это время не поменялась. Без входа защищённый API возвращает `401`. Ошибки валидации возвращают `400`, а чужой или отсутствующий объект — `404`.
 
 Пример PowerShell для режима `dev`:
 
@@ -225,7 +230,20 @@ Invoke-RestMethod -Uri 'http://localhost:8000/tasks' -Method Post `
   -ContentType 'application/json' -Body '{"title":"Prepare the demo","due_date":"2026-12-01"}'
 ```
 
-Тот же запрос и модели ответов доступны в [Swagger UI](http://localhost:8000/docs).
+Создание задачи возвращает `201`. У новой задачи по умолчанию `status` равен `todo`, а `goal_id` равен `null`.
+
+```json
+{
+  "title": "Prepare the demo",
+  "description": null,
+  "due_date": "2026-12-01",
+  "id": 7,
+  "status": "todo",
+  "goal_id": null
+}
+```
+
+Параметры, схемы запросов и ответов, примеры и коды ошибок доступны в [Swagger UI](http://localhost:8000/docs), [ReDoc](http://localhost:8000/redoc) и [JSON-схеме](http://localhost:8000/openapi.json) после локального запуска в `dev`.
 
 ### Интеграционные тесты
 
@@ -246,6 +264,15 @@ uv run --locked python -m pytest -q
 - `.env.example` — пример переменных окружения;
 - `pyproject.toml` — описание зависимостей проекта;
 - `uv.lock` — фиксация версий зависимостей;
-- `docs/environment-schema.md` — схема окружения проекта;
-- `docs/adr/002-dependency-manager.md` — архитектурное решение о выборе менеджера зависимостей;
-- `docs/adr/003-configuration.md` — архитектурное решение о конфигурации и защите секретов.
+- `docs/environment-schema.md` — схема окружения проекта.
+
+## Архитектурные решения
+
+| ADR | Статус |
+|---|---|
+| [001. Стратегия ветвления](docs/adr/001-branching-strategy.md) | Принято |
+| [002. Менеджер зависимостей](docs/adr/002-dependency-manager.md) | Принято |
+| [003. Конфигурация](docs/adr/003-configuration.md) | Принято |
+| [004. CI](docs/adr/004-ci-pipeline.md) | Принято |
+| [005. Тестирование и сборка](docs/adr/005-testing-and-build.md) | Принято |
+| [006. Развёртывание и наблюдаемость](docs/adr/006-production-environment.md) | В эксплуатации |
