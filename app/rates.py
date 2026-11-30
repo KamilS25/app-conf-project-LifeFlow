@@ -8,7 +8,7 @@ from typing import Literal
 from urllib.request import HTTPRedirectHandler, build_opener
 from xml.etree import ElementTree
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models import Currency
 
@@ -23,8 +23,11 @@ class RatesUnavailable(Exception):
 
 
 class RateSnapshot(BaseModel):
-    rate_date: date
-    rub_per_unit: dict[Currency, Decimal]
+    rate_date: date = Field(examples=["2026-11-30"])
+    rub_per_unit: dict[Currency, Decimal] = Field(
+        description="Рублей за одну единицу валюты. Числа в примере условные.",
+        examples=[{"RUB": "1", "USD": "90.00", "EUR": "100.00", "CNY": "12.50"}],
+    )
     stale: bool = False
     provider: Literal["cbr", "mirror"] = "cbr"
 

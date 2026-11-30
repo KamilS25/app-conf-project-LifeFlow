@@ -1,7 +1,7 @@
 from datetime import date, datetime
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.finance import CurrencyTotals, finance_totals, month_to_date
@@ -14,16 +14,21 @@ router = APIRouter(tags=["Dashboard"])
 
 
 class Dashboard(BaseModel):
-    today: date
-    task_counts: dict[TaskStatus, int]
-    goal_count: int
+    today: date = Field(examples=["2026-11-30"])
+    task_counts: dict[TaskStatus, int] = Field(
+        examples=[{"todo": 1, "in_progress": 0, "done": 0}]
+    )
+    goal_count: int = Field(examples=[0])
     goals: list[GoalResponse]
     upcoming: list[TaskResponse]
     finances: list[CurrencyTotals]
 
 
-@router.get("/dashboard")
+@router.get(
+    "/dashboard", responses={401: {"description": "Требуется действующая сессия"}}
+)
 def dashboard(db: DatabaseSession, user: CurrentUser) -> Dashboard:
+    """Получить счётчики задач, ближайшие сроки, цели и валютные итоги с начала месяца."""
     counts = dict.fromkeys(TaskStatus, 0)
     for status, count in db.execute(
         select(Task.status, func.count(Task.id))

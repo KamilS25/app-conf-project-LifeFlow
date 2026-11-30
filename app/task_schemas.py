@@ -22,26 +22,31 @@ class TaskFields(BaseModel):
 
 class TaskWriteFields(TaskFields):
     description: (
-        Annotated[str, StringConstraints(max_length=4000, pattern=r"^[^\x00]*$")] | None
+        Annotated[
+            str,
+            StringConstraints(max_length=4000, pattern=r"^[^\x00]*$"),
+            Field(examples=["Сверить сценарий показа"]),
+        ]
+        | None
     ) = None
 
 
 class TaskCreate(TaskWriteFields):
     model_config = ConfigDict(extra="forbid")
 
-    status: TaskStatus = TaskStatus.TODO
+    status: TaskStatus = Field(default=TaskStatus.TODO, examples=["todo"])
 
 
 class TaskUpdate(TaskWriteFields):
     model_config = ConfigDict(extra="forbid")
 
-    status: TaskStatus
+    status: TaskStatus = Field(examples=["in_progress"])
 
 
 class TaskStatusUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: TaskStatus
+    status: TaskStatus = Field(examples=["done"])
 
 
 class TaskResponse(TaskFields):
@@ -49,7 +54,7 @@ class TaskResponse(TaskFields):
 
     id: int = Field(examples=[1])
     status: TaskStatus = Field(examples=[TaskStatus.IN_PROGRESS])
-    goal_id: int | None
+    goal_id: int | None = Field(examples=[None, 2])
 
 
 class TaskValidationIssue(BaseModel):
@@ -59,7 +64,11 @@ class TaskValidationIssue(BaseModel):
 
 
 class TaskValidationResponse(BaseModel):
-    detail: list[TaskValidationIssue]
+    detail: list[TaskValidationIssue] | str = Field(
+        examples=[
+            [{"loc": ["body", "title"], "msg": "Field required", "type": "missing"}]
+        ]
+    )
 
 
 class TaskNotFoundResponse(BaseModel):

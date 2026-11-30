@@ -30,11 +30,15 @@ router = APIRouter(
 @router.post(
     "/demo",
     status_code=status.HTTP_201_CREATED,
+    responses={
+        403: {"description": "Передайте X-LifeFlow-Request: 1"},
+        429: {"description": "Лимит попыток. Учитывайте Retry-After."},
+    },
 )
 def start_demo(
     request: Request, response: Response, db: DatabaseSession, token: SessionToken
 ) -> Account:
-    """Give this browser a separate workspace with synthetic example records."""
+    """Выдать cookie демосессии с синтетическими данными. Маршрут доступен в dev."""
     limit_auth_attempts(request, db, "demo")
     today = date.today()
     user = User(email=f"demo+{uuid4().hex}@lifeflow.invalid")

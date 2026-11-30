@@ -30,16 +30,23 @@ router = APIRouter(
     prefix="/finance",
     tags=["Finance"],
     dependencies=[Depends(current_user), Depends(require_request_header)],
+    responses={
+        401: {"description": "Требуется действующая сессия"},
+        403: {"description": "Для изменения передайте X-LifeFlow-Request: 1"},
+    },
 )
-TransactionID = Annotated[int, Path(ge=1, le=2_147_483_647)]
+TransactionID = Annotated[
+    int, Path(ge=1, le=2_147_483_647, description="ID операции", examples=[3])
+]
+TRANSACTION_NOT_FOUND = {"description": "Операция с этим ID недоступна"}
 ZERO = Decimal("0.00")
 
 
 class TransactionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: TransactionKind
-    currency: Currency
+    kind: TransactionKind = Field(description="Доход или расход", examples=["expense"])
+    currency: Currency = Field(examples=["RUB"])
     amount: Annotated[
         Decimal, Field(gt=0, max_digits=14, decimal_places=2, examples=["125.50"])
     ]
@@ -48,8 +55,9 @@ class TransactionInput(BaseModel):
         StringConstraints(
             strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00]*$"
         ),
+        Field(examples=["Транспорт"]),
     ]
-    occurred_on: date
+    occurred_on: date = Field(description="Дата операции", examples=["2026-11-30"])
     comment: (
         Annotated[str, StringConstraints(max_length=2000, pattern=r"^[^\x00]*$")] | None
     ) = None
@@ -58,12 +66,16 @@ class TransactionInput(BaseModel):
 class TransactionResponse(TransactionInput):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: int = Field(examples=[3])
 
 
 class Period(BaseModel):
-    start: date | None = None
-    end: date | None = None
+    start: date | None = Field(
+        default=None, description="Начало периода включительно", examples=["2026-11-01"]
+    )
+    end: date | None = Field(
+        default=None, description="Конец периода включительно", examples=["2026-11-30"]
+    )
 
     @model_validator(mode="after")
     def check_order(self) -> "Period":
@@ -73,17 +85,33 @@ class Period(BaseModel):
 
 
 class TransactionQuery(Period):
-    currency: Currency | None = None
-    limit: Annotated[int, Field(ge=1, le=100)] = 20
-    offset: Annotated[int, Field(ge=0, le=2_147_483_647)] = 0
+    currency: Currency | None = Field(
+        default=None, description="Фильтр по валюте", examples=["RUB"]
+    )
+    limit: Annotated[
+        int, Field(ge=1, le=100, description="Размер страницы", examples=[20])
+    ] = 20
+    offset: Annotated[
+        int,
+        Field(
+            ge=0,
+            le=2_147_483_647,
+            description="Сколько записей пропустить",
+            examples=[0],
+        ),
+    ] = 0
 
 
 class CurrencyTotals(BaseModel):
-    currency: Currency
-    income: Decimal = ZERO
-    expense: Decimal = ZERO
-    net: Decimal = ZERO
-    balance: Decimal = ZERO
+    currency: Currency = Field(examples=["RUB"])
+    income: Decimal = Field(default=ZERO, examples=["500.00"])
+    expense: Decimal = Field(default=ZERO, examples=["125.50"])
+    net: Decimal = Field(
+        default=ZERO, description="Доход минус расход за период", examples=["374.50"]
+    )
+    balance: Decimal = Field(
+        default=ZERO, description="Остаток за всё время", examples=["720.00"]
+    )
 
 
 def month_to_date() -> Period:
@@ -145,7 +173,10 @@ def summarize_finances(
     "/rates",
     response_model=RateSnapshot,
     responses={
-        202: {"description": "Refreshing"},
+        202: {
+            "description": "Первый снимок ещё загружается. Повторите запрос через Retry-After.",
+            "content": {"application/json": {"example": {"pending": True}}},
+        },
         503: {"description": "Rates unavailable"},
     },
 )
@@ -171,6 +202,7 @@ def list_transactions(
     db: DatabaseSession,
     user: CurrentUser,
 ) -> list[TransactionResponse]:
+    """Получить свои операции с фильтрами по датам и валюте."""
     record = FinanceTransaction
     query = select(record).where(record.owner_id == user.id)
     if filters.start is not None:
@@ -191,6 +223,7 @@ def list_transactions(
 def create_transaction(
     data: TransactionInput, db: DatabaseSession, user: CurrentUser
 ) -> TransactionResponse:
+    """Записать доход или расход в выбранной валюте."""
     record = FinanceTransaction(owner_id=user.id, **data.model_dump())
     db.add(record)
     db.flush()
@@ -199,10 +232,11 @@ def create_transaction(
     return result
 
 
-@router.get("/transactions/{transaction_id}")
+@router.get("/transactions/{transaction_id}", responses={404: TRANSACTION_NOT_FOUND})
 def read_transaction(
     transaction_id: TransactionID, db: DatabaseSession, user: CurrentUser
 ) -> TransactionResponse:
+    """Получить свою операцию по ID."""
     record = db.scalar(
         select(FinanceTransaction).where(owned_transaction(user.id, transaction_id))
     )
@@ -211,13 +245,14 @@ def read_transaction(
     return TransactionResponse.model_validate(record)
 
 
-@router.put("/transactions/{transaction_id}")
+@router.put("/transactions/{transaction_id}", responses={404: TRANSACTION_NOT_FOUND})
 def update_transaction(
     transaction_id: TransactionID,
     data: TransactionInput,
     db: DatabaseSession,
     user: CurrentUser,
 ) -> TransactionResponse:
+    """Заменить редактируемые поля своей операции."""
     record = db.scalar(
         update(FinanceTransaction)
         .where(owned_transaction(user.id, transaction_id))
@@ -231,10 +266,15 @@ def update_transaction(
     return result
 
 
-@router.delete("/transactions/{transaction_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/transactions/{transaction_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: TRANSACTION_NOT_FOUND},
+)
 def delete_transaction(
     transaction_id: TransactionID, db: DatabaseSession, user: CurrentUser
 ) -> Response:
+    """Удалить свою операцию по ID."""
     deleted = db.scalar(
         delete(FinanceTransaction)
         .where(owned_transaction(user.id, transaction_id))

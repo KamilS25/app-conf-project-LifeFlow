@@ -26,6 +26,8 @@ router = APIRouter(
     dependencies=[Depends(current_user), Depends(require_request_header)],
     responses={
         400: {"model": TaskValidationResponse, "description": "Invalid request"},
+        401: {"description": "Требуется действующая сессия"},
+        403: {"description": "Для изменения передайте X-LifeFlow-Request: 1"},
         "default": {"description": "Unexpected error"},
     },
 )
@@ -33,7 +35,9 @@ router = APIRouter(
 NOT_FOUND: dict[int | str, dict[str, object]] = {
     404: {"model": TaskNotFoundResponse, "description": "Task not found"}
 }
-TaskID = Annotated[int, Path(ge=1, le=2_147_483_647)]
+TaskID = Annotated[
+    int, Path(ge=1, le=2_147_483_647, description="ID задачи", examples=[1])
+]
 
 
 def owned_task(task_id: int, owner_id: int) -> ColumnElement[bool]:
@@ -57,9 +61,22 @@ def create_task(
 def list_tasks(
     session: DatabaseSession,
     user: CurrentUser,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
-    task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    limit: Annotated[
+        int, Query(ge=1, le=100, description="Размер страницы", examples=[20])
+    ] = 20,
+    offset: Annotated[
+        int,
+        Query(
+            ge=0,
+            le=2_147_483_647,
+            description="Сколько записей пропустить",
+            examples=[0],
+        ),
+    ] = 0,
+    task_status: Annotated[
+        TaskStatus | None,
+        Query(alias="status", description="Статус задачи", examples=["in_progress"]),
+    ] = None,
 ) -> list[TaskResponse]:
     """List the signed-in account's tasks in ascending ID order."""
     query = select(Task).where(Task.owner_id == user.id)
@@ -118,7 +135,12 @@ def change_task_status(
 
 
 @router.delete(
-    "/{task_id}", status_code=status.HTTP_204_NO_CONTENT, responses=NOT_FOUND
+    "/{task_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        **NOT_FOUND,
+        409: {"description": "У цели должна остаться хотя бы одна задача"},
+    },
 )
 def delete_task(
     task_id: TaskID, session: DatabaseSession, user: CurrentUser
