@@ -5,7 +5,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 
 from app.account_actions import mail_delivery
@@ -42,12 +48,21 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(
         title="LifeFlow",
-        description="LifeFlow application",
+        description=(
+            "Личные задачи, цели, финансы и сводка LifeFlow. "
+            "Регистрируйтесь или входите через `/auth`, сохраняя cookie сессии. "
+            "Для изменяющих запросов к API передавайте `X-LifeFlow-Request: 1`."
+        ),
         version=version_number,
         openapi_url=None if settings.app_env == "prod" else "/openapi.json",
         lifespan=lifespan,
         responses={
-            400: {"model": TaskValidationResponse, "description": "Invalid request"}
+            400: {
+                "model": TaskValidationResponse,
+                "description": "Ошибка валидации или некорректный запрос. "
+                "Поле detail содержит список ошибок валидации или сообщение.",
+            },
+            "4XX": {"description": "Ошибка запроса, зависящая от операции"},
         },
     )
     app.add_middleware(LimitedBody)
@@ -70,8 +85,9 @@ def create_app(settings: Settings) -> FastAPI:
     static_path = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=static_path), name="static")
 
-    @app.get("/app", include_in_schema=False)
+    @app.get("/app", tags=["System"], response_class=HTMLResponse)
     def workspace() -> FileResponse:
+        """Открыть HTML рабочего пространства LifeFlow."""
         return FileResponse(
             static_path / "index.html",
             headers={
@@ -79,8 +95,21 @@ def create_app(settings: Settings) -> FastAPI:
             },
         )
 
-    @app.get("/app/config", include_in_schema=False)
+    @app.get(
+        "/app/config",
+        tags=["System"],
+        responses={
+            200: {
+                "content": {
+                    "application/json": {
+                        "example": {"demo_available": True, "email_confirmation": False}
+                    }
+                }
+            }
+        },
+    )
     def workspace_config() -> dict[str, bool]:
+        """Узнать, доступно ли демо и включено ли подтверждение email."""
         return {
             "demo_available": settings.app_env == "dev",
             "email_confirmation": settings.confirm_email,
@@ -100,22 +129,61 @@ def create_app(settings: Settings) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.get("/")
+    @app.get(
+        "/",
+        tags=["System"],
+        responses={
+            200: {
+                "content": {"application/json": {"example": {"message": "Hello World"}}}
+            },
+            307: {"description": "Переход на /app при запросе HTML"},
+        },
+    )
     async def root(request: Request):
-        """Root endpoint."""
+        """Получить приветствие API. Для Accept: text/html перейти в интерфейс."""
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse("/app", headers={"Vary": "Accept"})
         return JSONResponse({"message": "Hello World"}, headers={"Vary": "Accept"})
 
-    @app.get("/health", responses={503: {"description": "PostgreSQL check failed"}})
+    @app.get(
+        "/health",
+        tags=["System"],
+        responses={
+            200: {
+                "content": {
+                    "application/json": {
+                        "example": {"status": "healthy", "database": "ok"}
+                    }
+                }
+            },
+            503: {
+                "description": "PostgreSQL не готова к запросам",
+                "content": {
+                    "application/json": {"example": {"detail": "Service unavailable"}}
+                },
+            },
+        },
+    )
     def health_check():
-        """Check application and PostgreSQL availability."""
+        """Проверить доступность приложения и подключение к PostgreSQL."""
         if not health.ready():
             raise HTTPException(status_code=503, detail="Service unavailable")
 
         return {"status": "healthy", "database": "ok"}
 
-    @app.get("/version")
+    @app.get(
+        "/version",
+        tags=["System"],
+        responses={
+            200: {
+                "content": {
+                    "application/json": {
+                        "example": {"version": version_number, "team": TEAM_NAME}
+                    }
+                }
+            }
+        },
+    )
     async def version():
         """Версия приложения и команда-владелец."""
         return {"version": app.version, "team": TEAM_NAME}

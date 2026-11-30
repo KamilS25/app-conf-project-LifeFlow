@@ -2,7 +2,7 @@
 
 ## Статус
 
-Предложено. Серверные измерения и публичная приёмка ожидают доступ к VPS и DNS. [Issue № 18](https://github.com/KamilS25/app-conf-project-LifeFlow/issues/18)
+В эксплуатации. Первый публичный выпуск `6c3986a` принят 30 ноября 2026 года. [PR № 19](https://github.com/KamilS25/app-conf-project-LifeFlow/pull/19) · [Успешный production-деплой](https://github.com/KamilS25/app-conf-project-LifeFlow/actions/runs/46280278492/job/141686796698)
 
 ## Контекст
 
@@ -24,3 +24,15 @@
 На VPS не нужно собирать приложение. Публичная приёмка зависит от DNS, доступности портов и настройки GitHub Actions. Docker сохраняет данные PostgreSQL и состояние TLS в отдельных томах. Логи контейнера могут исчезнуть при его пересоздании. Для хранения дольше одного контейнера понадобится внешнее хранилище журналов.
 
 Команды развёртывания и диагностики приведены в [DEPLOY.md](../../DEPLOY.md).
+
+## Измерения на первом публичном выпуске
+
+| Проверка | Результат |
+|---|---|
+| От merge до завершения успешного production-деплоя | 15 ч 19 мин 19 с по отметкам GitHub. Интервал включает ожидание подтверждения и повторы выпуска. [Merge PR № 19](https://github.com/KamilS25/app-conf-project-LifeFlow/pull/19) · [Прогон выпуска](https://github.com/KamilS25/app-conf-project-LifeFlow/actions/runs/46280278492) |
+| Длительность успешного задания `deploy` | 68 с. Задание дождалось `/health` через Caddy. [Журнал GitHub Actions](https://github.com/KamilS25/app-conf-project-LifeFlow/actions/runs/46280278492/job/141686796698) |
+| Проверка HTTP и TLS 30.11.2026 | Публичный `/health` вернул `200` с доверенным TLS и `{"status":"healthy","database":"ok"}`. [Публичный health-check](https://lifeflow-kamils25.fvds.ru/health) |
+| Корреляция запроса с логом | На приёмке выпуска JSON-запись для `GET /auth/me` со статусом `200` найдена по `X-Request-ID`. Она содержит время, `info`, маршрут и числовой `user_id`. |
+| Восстановление доступности | После остановки PostgreSQL закрытый стенд VPS подтвердил `200 → 503 → 200`. После аварийного завершения процесса FastAPI счётчик рестартов вырос с `0` до `1`. |
+
+Длительность полного отката production не измерялась. При первой неуспешной выкладке временный Caddy восстановился автоматически. Контроль восстановления базы проводился на изолированной PostgreSQL. [Первая попытка](https://github.com/KamilS25/app-conf-project-LifeFlow/actions/runs/46280278492/job/141405819154)

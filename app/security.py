@@ -202,7 +202,14 @@ CurrentUser = Annotated[User, Depends(current_user)]
 
 def require_request_header(
     request: Request,
-    marker: Annotated[str | None, Header(alias="X-LifeFlow-Request")] = None,
+    marker: Annotated[
+        str | None,
+        Header(
+            alias="X-LifeFlow-Request",
+            description="Для изменяющих запросов передавайте значение 1.",
+            examples=["1"],
+        ),
+    ] = None,
 ) -> None:
     # Cross-site HTML forms cannot set this header. The app allows no CORS origins.
     if request.method not in {"GET", "HEAD", "OPTIONS"} and marker != "1":
