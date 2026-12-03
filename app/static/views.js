@@ -67,7 +67,8 @@ function editTask(task, refresh) {
   });
 }
 
-function taskCard(task, refresh) {
+function taskCard(task, refresh, currentDate) {
+  const overdue = task.status !== "done" && task.due_date && task.due_date < currentDate;
   const statusControl = el("select", { class: "compact-select", "aria-label": `Статус задачи «${task.title}»` },
     ...statuses.map(([value, label]) => el("option", { value }, label)));
   statusControl.value = task.status;
@@ -87,7 +88,9 @@ function taskCard(task, refresh) {
   return el("li", { class: "task-card" },
     button(task.title, () => editTask(task, refresh), "card-title"),
     task.description && el("p", { class: "clamp muted" }, task.description),
-    el("div", { class: "task-meta" }, el("span", { class: "meta" }, dateLabel(task.due_date)), statusControl));
+    el("div", { class: "task-meta" }, el("span", { class: "task-due meta" },
+      el("span", {}, dateLabel(task.due_date)),
+      overdue && el("span", { class: "overdue-label" }, "Просрочено")), statusControl));
 }
 
 export async function tasks(refresh, autoCreate, current) {
@@ -96,11 +99,12 @@ export async function tasks(refresh, autoCreate, current) {
     history.replaceState(null, "", "#tasks");
     editTask(null, refresh);
   }
+  const currentDate = today();
   const board = el("div", { class: "board" }, ...statuses.map(([key, label]) => {
     const column = rows.filter(task => task.status === key);
     return el("section", { class: "board-column" }, el("div", { class: "column-title" },
       el("h2", {}, label), el("span", { class: "number meta" }, String(column.length))),
-      column.length ? el("ul", { class: "task-list" }, ...column.map(task => taskCard(task, refresh))) :
+      column.length ? el("ul", { class: "task-list" }, ...column.map(task => taskCard(task, refresh, currentDate))) :
         el("p", { class: "column-empty muted" }, "Здесь пока пусто"));
   }));
   return [pageHeading("Задачи", "Планируйте дела и меняйте их статус на доске.",
